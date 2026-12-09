@@ -121,7 +121,7 @@ export default function DeviceLoginPage() {
   }
 
   async function handleLogout() {
-    await supabase.auth.signOut()
+    await supabase.auth.signOut({ scope: 'local' })
     await fetch('/api/device-auth', { method: 'DELETE' })
     setIsLoggedIn(false)
     setDevices([])
