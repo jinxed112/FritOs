@@ -56,8 +56,10 @@ export async function middleware(request: NextRequest) {
   // Reconnexion automatique des appareils du magasin (voir lib/auth/reconnexion.ts).
   // Éteinte tant que ses variables ne sont pas définies.
   if (cheminAppareil(pathname) && reconnexionOuverte(ipDuClient(request.headers))) {
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) await ouvrirSessionAppareil(supabase)
+    const { data: { user }, error } = await supabase.auth.getUser()
+    // Une panne réseau passagère ne dit rien de la session : on ne la remplace pas pour autant.
+    const panneReseau = error?.name === 'AuthRetryableFetchError'
+    if (!user && !panneReseau) await ouvrirSessionAppareil(supabase)
 
     // Borne dont le cookie d'appareil a disparu : on le repose d'après le code de l'adresse.
     const borne = pathname.match(/^\/kiosk\/([A-Za-z0-9_-]+)\/?$/)
