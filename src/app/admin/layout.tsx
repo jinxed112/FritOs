@@ -55,7 +55,7 @@ export default function AdminLayout({
   }, [pathname])
 
   async function handleLogout() {
-    await supabase.auth.signOut()
+    await supabase.auth.signOut({ scope: 'local' })
     // Clear the establishment cookie too — otherwise the next user lands with
     // a stale selection. Best-effort, ignore network errors.
     try {

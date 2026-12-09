@@ -46,7 +46,7 @@ export default function LoginPage() {
     
     if (!profile || !allowedRoles.includes(profile.role)) {
       // Pas le bon rôle → déconnecter et afficher erreur
-      await supabase.auth.signOut()
+      await supabase.auth.signOut({ scope: 'local' })
       setError('Accès non autorisé. Ce compte n\'a pas les droits d\'accès au back-office.')
       setLoading(false)
       return
@@ -57,7 +57,7 @@ export default function LoginPage() {
   }
 
   async function handleLogout() {
-    await supabase.auth.signOut()
+    await supabase.auth.signOut({ scope: 'local' })
     setIsLoggedIn(false)
     setError('')
     setEmail('')
