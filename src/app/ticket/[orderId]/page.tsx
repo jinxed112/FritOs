@@ -151,7 +151,8 @@ export default function TicketPage() {
         month: '2-digit',
         year: 'numeric',
         hour: '2-digit',
-        minute: '2-digit'
+        minute: '2-digit',
+        timeZone: 'Europe/Brussels'
       })
       doc.setFontSize(8)
       doc.text(dateStr, pageWidth / 2, y, { align: 'center' })
@@ -264,7 +265,8 @@ export default function TicketPage() {
       month: '2-digit',
       year: 'numeric',
       hour: '2-digit',
-      minute: '2-digit'
+      minute: '2-digit',
+      timeZone: 'Europe/Brussels'
     })
   }
 
