@@ -18,6 +18,7 @@ const navigation = [
   { name: 'Ingrédients', href: '/admin/ingredients', icon: '🥬' },
   { name: 'Fournisseurs', href: '/admin/suppliers', icon: '🚚' },
   { name: 'Promotions', href: '/admin/promotions', icon: '🎁' },
+  { name: 'Tombola', href: '/admin/tombola', icon: '🎟️' },
   { name: 'Clients', href: '/admin/customers', icon: '👥' },
   { name: 'Livreurs', href: '/admin/drivers', icon: '🛵' },
   { name: 'Livraisons', href: '/admin/deliveries', icon: '📦' },

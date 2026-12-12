@@ -15,6 +15,8 @@ import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
 import { estDansSaPlage } from '@/lib/product-availability'
 import { groupesARetirer, groupesDeclenches } from '@/lib/options-declenchees'
+import TombolaFeuille, { chargerCasesVendues } from '@/components/TombolaFeuille'
+import { estProduitTombola, noteTombola, type BilletTombola } from '@/lib/tombola'
 import { estCategorieProposee } from '@/lib/suggestion-boisson'
 import { contexteDepuisProduits, taxeDesLignes, ventilerLignes } from '@/lib/menu-ventilation'
 
@@ -60,6 +62,7 @@ type CartItem = {
   options_total: number
   vat_eat_in: number
   vat_takeaway: number
+  tombola?: BilletTombola
 }
 type DeviceInfo = { id: string; code: string; name: string; type: string; vivaTerminalId: string | null; establishmentId: string }
 type PaymentMethod = 'cash' | 'card' | 'offered'
@@ -87,6 +90,7 @@ export default function CaisseMobilePage() {
 
   // Options
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null)
+  const [tombolaProduct, setTombolaProduct] = useState<Product | null>(null)
   const [propositions, setPropositions] = useState<OptionGroup[]>([])
   // Étapes normales du produit ouvert : jamais retirées par un déclenchement
   const [groupesDeBase, setGroupesDeBase] = useState<string[]>([])
@@ -150,6 +154,10 @@ export default function CaisseMobilePage() {
   const prix = (item: OptionGroupItem) => (item.price_override !== null ? item.price_override : item.product.price)
 
   function openProduct(product: Product) {
+    if (estProduitTombola(product.name)) {
+      setTombolaProduct(product)
+      return
+    }
     let props: OptionGroup[] = []
     const linked = product.product_option_groups?.length
       ? product.product_option_groups
@@ -242,7 +250,29 @@ export default function CaisseMobilePage() {
     }])
   }
 
+  // Billet de tombola : une ligne, une case par unité, TVA du produit (0 % attendu), pas 6 % par défaut
+  function pushTombola(product: Product, billet: BilletTombola) {
+    setCart(c => [...c, {
+      id: `${product.id}-${Date.now()}`,
+      product_id: product.id,
+      name: product.name,
+      price: product.price,
+      quantity: billet.numeros.length,
+      options: billet.numeros.map(n => ({ option_group_id: 'tombola', option_group_name: 'Tombola', item_id: `case-${n}`, item_name: `Case ${n}`, price: 0 })),
+      options_total: 0,
+      vat_eat_in: product.vat_eat_in ?? 0,
+      vat_takeaway: product.vat_takeaway ?? 0,
+      tombola: billet,
+    }])
+    setTombolaProduct(null)
+  }
+
   function changeQty(id: string, d: number) {
+    // Les cases d'un billet ne se modifient pas à la quantité : « − » retire le billet entier
+    if (cart.find(it => it.id === id)?.tombola) {
+      if (d < 0) setCart(c => c.filter(it => it.id !== id))
+      return
+    }
     setCart(c => c.map(it => (it.id === id ? { ...it, quantity: it.quantity + d } : it)).filter(it => it.quantity > 0))
   }
 
@@ -304,6 +334,16 @@ export default function CaisseMobilePage() {
     if (paymentMethod === 'cash' && cashReceived > 0 && cashReceived < total) return
     setIsSubmitting(true)
     try {
+      // Tombola : revérifier juste avant d'encaisser qu'aucune case n'a été vendue entre-temps
+      const billets = cart.filter(it => it.tombola)
+      if (billets.length > 0) {
+        const vendues = new Set((await chargerCasesVendues(device.establishmentId)).map(c => c.numero))
+        const doublons = billets.flatMap(it => it.tombola!.numeros).filter(n => vendues.has(n))
+        if (doublons.length > 0) {
+          alert(`Case${doublons.length > 1 ? 's' : ''} ${doublons.join(', ')} déjà vendue${doublons.length > 1 ? 's' : ''} entre-temps. Retire le billet du panier et refais-le.`)
+          return
+        }
+      }
       // Un plat passé en menu sort en deux lignes (plat + boisson) : cf. lib/menu-ventilation
       const lignes = ventilerLignes(
         cart.map(it => ({
@@ -315,6 +355,7 @@ export default function CaisseMobilePage() {
           options_selected: it.options.length > 0 ? JSON.stringify(it.options) : null,
           options_total: it.options_total,
           line_total: (it.price + it.options_total) * it.quantity,
+          notes: it.tombola ? noteTombola(it.tombola) : null,
         })),
         contexteDepuisProduits(products, false, p => estCategorieProposee(categories.find(c => c.id === p.category_id)?.name)),
       )
@@ -479,6 +520,17 @@ export default function CaisseMobilePage() {
         </Feuille>
       )}
 
+      {/* Billet de tombola : grille + acheteur */}
+      {tombolaProduct && device && (
+        <TombolaFeuille
+          establishmentId={device.establishmentId}
+          prixCase={tombolaProduct.price}
+          dansLePanier={cart.flatMap(it => it.tombola?.numeros || [])}
+          onAjouter={billet => pushTombola(tombolaProduct, billet)}
+          onFermer={() => setTombolaProduct(null)}
+        />
+      )}
+
       {/* Panier */}
       {cartOpen && !payOpen && (
         <Feuille onClose={() => setCartOpen(false)}>
@@ -491,11 +543,16 @@ export default function CaisseMobilePage() {
                   <span>{eur((it.price + it.options_total) * it.quantity)}</span>
                 </div>
                 {it.options.length > 0 && <p className="text-sm text-gray-500">{it.options.map(o => o.item_name).join(' · ')}</p>}
+                {it.tombola && <p className="text-sm text-gray-500">{it.tombola.nom} · {it.tombola.telephone}</p>}
+                {it.tombola ? (
+                  <button onClick={() => changeQty(it.id, -1)} className="mt-2 px-4 h-11 rounded-xl bg-white border font-bold">Retirer le billet</button>
+                ) : (
                 <div className="flex items-center gap-3 mt-2">
                   <button onClick={() => changeQty(it.id, -1)} className="w-11 h-11 rounded-xl bg-white border text-xl font-bold">−</button>
                   <span className="font-bold text-lg w-6 text-center">{it.quantity}</span>
                   <button onClick={() => changeQty(it.id, 1)} className="w-11 h-11 rounded-xl bg-white border text-xl font-bold">+</button>
                 </div>
+                )}
               </div>
             ))}
           </div>
