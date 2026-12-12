@@ -9,6 +9,8 @@ import { estCategorieProposee } from '@/lib/suggestion-boisson'
 import { contexteDepuisProduits, taxeDesLignes, ventilerLignes } from '@/lib/menu-ventilation'
 import AddressInput from '@/components/AddressInput'
 import InvoiceModal from '@/components/InvoiceModal'
+import TombolaFeuille, { chargerCasesVendues } from '@/components/TombolaFeuille'
+import { estProduitTombola, noteTombola, type BilletTombola } from '@/lib/tombola'
 import Link from 'next/link'
 import {
   AlarmClock, Banknote, CalendarClock, Check, CreditCard, Delete, FileText, Gift, Info,
@@ -98,6 +100,7 @@ type CartItem = {
   options_total: number
   vat_eat_in: number
   vat_takeaway: number
+  tombola?: BilletTombola
 }
 
 type OrderType = 'eat_in' | 'takeaway' | 'delivery'
@@ -134,6 +137,7 @@ export default function CounterPage() {
   // Auth state
   const [authStatus, setAuthStatus] = useState<'checking' | 'unauthorized' | 'authenticated'>('checking')
   const [device, setDevice] = useState<DeviceInfo | null>(null)
+  const [tombolaProduct, setTombolaProduct] = useState<Product | null>(null)
   
   // Data state
   const [categories, setCategories] = useState<Category[]>([])
@@ -458,6 +462,11 @@ export default function CounterPage() {
   // ==================== PRODUCT MODAL ====================
 
   function openProductModal(product: Product) {
+    // Billet de tombola : grille des cases + acheteur (components/TombolaFeuille)
+    if (estProduitTombola(product.name)) {
+      setTombolaProduct(product)
+      return
+    }
     let propositions: OptionGroup[] = []
     
     if (product.product_option_groups && product.product_option_groups.length > 0) {
@@ -610,13 +619,30 @@ export default function CounterPage() {
     closeProductModal()
   }
 
+  // Billet de tombola : une ligne, une case par unité, TVA du produit (0 % attendu)
+  function pushTombola(product: Product, billet: BilletTombola) {
+    setCart(c => [...c, {
+      id: Date.now().toString(),
+      product_id: product.id,
+      name: product.name,
+      price: product.price,
+      quantity: billet.numeros.length,
+      options: billet.numeros.map(n => ({ option_group_id: 'tombola', option_group_name: 'Tombola', item_id: `case-${n}`, item_name: `Case ${n}`, price: 0 })),
+      options_total: 0,
+      vat_eat_in: product.vat_eat_in ?? 0,
+      vat_takeaway: product.vat_takeaway ?? 0,
+      tombola: billet,
+    } as CartItem])
+    setTombolaProduct(null)
+  }
+
   function removeFromCart(itemId: string) {
     setCart(cart.filter(item => item.id !== itemId))
   }
 
   function updateQuantity(itemId: string, delta: number) {
     setCart(cart.map(item => {
-      if (item.id === itemId) {
+      if (item.id === itemId && !item.tombola) {
         const newQty = Math.max(1, item.quantity + delta)
         return { ...item, quantity: newQty }
       }
@@ -670,6 +696,16 @@ export default function CounterPage() {
     setIsSubmitting(true)
     
     try {
+      // Tombola : revérifier juste avant d'encaisser qu'aucune case n'a été vendue entre-temps
+      const billets = cart.filter(it => it.tombola)
+      if (billets.length > 0 && device) {
+        const vendues = new Set((await chargerCasesVendues(device.establishmentId)).map(c => c.numero))
+        const doublons = billets.flatMap(it => it.tombola!.numeros).filter(n => vendues.has(n))
+        if (doublons.length > 0) {
+          alert(`Case${doublons.length > 1 ? 's' : ''} ${doublons.join(', ')} déjà vendue${doublons.length > 1 ? 's' : ''} entre-temps. Supprime le billet et refais-le.`)
+          return
+        }
+      }
       const totalTTC = getCartTotal()
       // TVA par ligne (chaque produit a son propre taux). Un plat passé en menu
       // sort en deux lignes pour que la boisson garde son taux sur place :
@@ -684,6 +720,7 @@ export default function CounterPage() {
           options_selected: item.options.length > 0 ? JSON.stringify(item.options) : null,
           options_total: item.options_total,
           line_total: (item.price + item.options_total) * item.quantity,
+          notes: item.tombola ? noteTombola(item.tombola) : null,
         })),
         contexteDepuisProduits(
           products,
@@ -1182,6 +1219,17 @@ export default function CounterPage() {
         </div>
       </header>
 
+      {/* Billet de tombola : grille + acheteur */}
+      {tombolaProduct && device && (
+        <TombolaFeuille
+          establishmentId={device.establishmentId}
+          prixCase={tombolaProduct.price}
+          dansLePanier={cart.flatMap(it => it.tombola?.numeros || [])}
+          onAjouter={billet => pushTombola(tombolaProduct, billet)}
+          onFermer={() => setTombolaProduct(null)}
+        />
+      )}
+
       {/* Invoice modal */}
       {device && (
         <InvoiceModal
@@ -1326,7 +1374,7 @@ export default function CounterPage() {
               cart.map(item => (
                 <div key={item.id} className="flex items-center gap-2.5 px-2 py-2.5 border-b border-[#f1f2f6]">
                   <div className="flex items-center border border-[#e3e6ee] rounded-[10px] h-11 flex-shrink-0">
-                    {item.quantity > 1 ? (
+                    {item.quantity > 1 && !item.tombola ? (
                       <button onClick={() => updateQuantity(item.id, -1)} aria-label="Retirer un" className="w-10 h-full flex items-center justify-center text-slate-700 active:bg-slate-100 rounded-l-[10px]">
                         <Minus className="w-4 h-4" />
                       </button>
@@ -1336,7 +1384,7 @@ export default function CounterPage() {
                       </button>
                     )}
                     <span className="w-6 text-center font-bold text-[15px]">{item.quantity}</span>
-                    <button onClick={() => updateQuantity(item.id, 1)} aria-label="Ajouter un" className="w-10 h-full flex items-center justify-center text-slate-700 active:bg-slate-100 rounded-r-[10px]">
+                    <button onClick={() => updateQuantity(item.id, 1)} disabled={!!item.tombola} aria-label="Ajouter un" className="w-10 h-full flex items-center justify-center text-slate-700 active:bg-slate-100 rounded-r-[10px]">
                       <Plus className="w-4 h-4" />
                     </button>
                   </div>
@@ -1346,6 +1394,9 @@ export default function CounterPage() {
                       <div className="text-[13px] text-slate-600 leading-snug mt-0.5">
                         {item.options.map(o => o.item_name).join(' · ')}
                       </div>
+                    )}
+                    {item.tombola && (
+                      <div className="text-[13px] text-slate-600 leading-snug">{item.tombola.nom} · {item.tombola.telephone}</div>
                     )}
                   </div>
                   <div className="text-[15px] font-bold whitespace-nowrap">{eur((item.price + item.options_total) * item.quantity)}</div>

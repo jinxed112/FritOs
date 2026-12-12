@@ -50,8 +50,8 @@ export default function TombolaFeuille({
   const peutAjouter = choisis.length > 0 && nom.trim().length >= 2 && telOk
 
   return (
-    <div className="fixed inset-0 z-40 bg-black/50 flex items-end" onClick={onFermer}>
-      <div className="bg-white w-full rounded-t-3xl p-5 pb-8 max-h-[94dvh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+    <div className="fixed inset-0 z-[60] bg-black/50 flex items-end sm:items-center sm:justify-center" onClick={onFermer}>
+      <div className="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl p-5 pb-8 max-h-[94dvh] overflow-y-auto" onClick={e => e.stopPropagation()}>
         {etape === 'grille' ? (
           <>
             <p className="text-sm text-gray-500">Billet de tombola · {LOT_TOMBOLA} · {libres} cases libres</p>
