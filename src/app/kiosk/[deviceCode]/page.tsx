@@ -8,6 +8,7 @@ import { estDansSaPlage } from '@/lib/product-availability'
 import { estCategorieProposee, fautProposerBoisson } from '@/lib/suggestion-boisson'
 import { contexteDepuisProduits, taxeDesLignes, ventilerLignes } from '@/lib/menu-ventilation'
 import { montantRemise, normaliserCode, repartirRemise } from '@/lib/promo'
+import { groupesVisibles, groupesManquants, nettoyerChoix, libelleGroupe } from '@/lib/options-declenchees'
 
 // Types
 type OptionGroupItem = {
@@ -159,7 +160,6 @@ export default function KioskDevicePage() {
   // Modal produit avec propositions
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null)
   const [currentPropositions, setCurrentPropositions] = useState<OptionGroup[]>([])
-  const [currentPropositionIndex, setCurrentPropositionIndex] = useState(0)
   const [selectedOptions, setSelectedOptions] = useState<SelectedOption[]>([])
   
   // Cart
@@ -373,7 +373,6 @@ export default function KioskDevicePage() {
     
     setSelectedProduct(product)
     setCurrentPropositions(propositions)
-    setCurrentPropositionIndex(0)
     
     const defaultOptions: SelectedOption[] = []
     propositions.forEach(og => {
@@ -396,8 +395,12 @@ export default function KioskDevicePage() {
   function closeProductModal() {
     setSelectedProduct(null)
     setCurrentPropositions([])
-    setCurrentPropositionIndex(0)
     setSelectedOptions([])
+  }
+
+  // Applique les choix en retirant ceux des sections déclenchées qui disparaissent
+  function appliquerChoix(choix: SelectedOption[]) {
+    setSelectedOptions(nettoyerChoix(currentPropositions, allOptionGroups, choix))
   }
 
   function selectOption(optionGroup: OptionGroup, item: OptionGroupItem) {
@@ -414,10 +417,10 @@ export default function KioskDevicePage() {
       const exists = selectedOptions.find(o => o.item_id === item.id)
       if (exists) {
         if (optionGroup.min_selections === 0) {
-          setSelectedOptions(selectedOptions.filter(o => o.option_group_id !== optionGroup.id))
+          appliquerChoix(selectedOptions.filter(o => o.option_group_id !== optionGroup.id))
         }
       } else {
-        setSelectedOptions([
+        appliquerChoix([
           ...selectedOptions.filter(o => o.option_group_id !== optionGroup.id),
           newOption,
         ])
@@ -427,12 +430,12 @@ export default function KioskDevicePage() {
       if (exists) {
         const currentCount = selectedOptions.filter(o => o.option_group_id === optionGroup.id).length
         if (currentCount > optionGroup.min_selections) {
-          setSelectedOptions(selectedOptions.filter(o => o.item_id !== item.id))
+          appliquerChoix(selectedOptions.filter(o => o.item_id !== item.id))
         }
       } else {
         const currentCount = selectedOptions.filter(o => o.option_group_id === optionGroup.id).length
         if (optionGroup.max_selections && currentCount >= optionGroup.max_selections) return
-        setSelectedOptions([...selectedOptions, newOption])
+        appliquerChoix([...selectedOptions, newOption])
       }
     }
   }
@@ -441,60 +444,9 @@ export default function KioskDevicePage() {
     return selectedOptions.some(o => o.item_id === itemId)
   }
 
-  function canProceed(): boolean {
-    if (currentPropositions.length === 0) return true
-    const currentGroup = currentPropositions[currentPropositionIndex]
-    if (!currentGroup) return true
-    const selectedCount = selectedOptions.filter(o => o.option_group_id === currentGroup.id).length
-    return selectedCount >= currentGroup.min_selections
-  }
-
-  function nextProposition() {
-    const currentGroup = currentPropositions[currentPropositionIndex]
-    if (currentGroup) {
-      const selectedInCurrentGroup = selectedOptions.filter(o => o.option_group_id === currentGroup.id)
-      const triggeredGroupIds: string[] = []
-      selectedInCurrentGroup.forEach(selected => {
-        const item = currentGroup.option_group_items.find(i => i.id === selected.item_id)
-        if (item?.triggers_option_group_id) {
-          triggeredGroupIds.push(item.triggers_option_group_id)
-        }
-      })
-      
-      if (triggeredGroupIds.length > 0) {
-        const triggeredGroups = triggeredGroupIds
-          .map(id => allOptionGroups.find(g => g.id === id))
-          .filter((g): g is OptionGroup => g !== undefined && g.option_group_items.length > 0)
-        
-        if (triggeredGroups.length > 0) {
-          const existingIds = new Set(currentPropositions.map(p => p.id))
-          const newGroups = triggeredGroups.filter(g => !existingIds.has(g.id))
-          if (newGroups.length > 0) {
-            const newPropositions = [
-              ...currentPropositions.slice(0, currentPropositionIndex + 1),
-              ...newGroups,
-              ...currentPropositions.slice(currentPropositionIndex + 1),
-            ]
-            setCurrentPropositions(newPropositions)
-            setCurrentPropositionIndex(currentPropositionIndex + 1)
-            return
-          }
-        }
-      }
-    }
-    
-    if (currentPropositionIndex < currentPropositions.length - 1) {
-      setCurrentPropositionIndex(currentPropositionIndex + 1)
-    } else {
-      addToCart()
-    }
-  }
-
-  function prevProposition() {
-    if (currentPropositionIndex > 0) {
-      setCurrentPropositionIndex(currentPropositionIndex - 1)
-    }
-  }
+  // Sections affichées sur l'écran unique : groupes du produit + groupes déclenchés
+  const sectionsVisibles = groupesVisibles(currentPropositions, allOptionGroups, selectedOptions)
+  const sectionsManquantes = groupesManquants(sectionsVisibles, selectedOptions)
 
   function addToCart() {
     if (!selectedProduct) return
@@ -1147,8 +1099,6 @@ export default function KioskDevicePage() {
   const produitsHalloween = products.filter(
     p => categoriesVisibles.some(c => c.id === p.category_id) && estDansSaPlage(p.availability_schedule, minuteCourante)
   )
-  const currentGroup = currentPropositions[currentPropositionIndex]
-
   return (
     <div className={`flex flex-col ${halloween ? 'h-screen bg-black' : 'min-h-screen bg-[#FFF9E6]'}`}>
       {halloween ? (
@@ -1559,62 +1509,75 @@ export default function KioskDevicePage() {
                     Ajouter au panier
                   </button>
                 </div>
-              ) : currentGroup ? (
-                <div>
-                  <div className="flex gap-1 mb-4">
-                    {currentPropositions.map((_, idx) => (
-                      <div key={idx} className={`h-1 flex-1 rounded-full ${idx <= currentPropositionIndex ? 'bg-[#E63329]' : 'bg-[#F7B52C]/30'}`} />
-                    ))}
-                  </div>
-                  <h3 className="text-xl font-bold text-[#3D2314] mb-1">{currentGroup.name}</h3>
-                  <p className="text-[#3D2314]/60 mb-4">
-                    {currentGroup.selection_type === 'single' ? 'Choisissez une option' : 'Choisissez vos options'}
-                    {currentGroup.min_selections > 0 && <span className="text-[#E63329] ml-2 font-semibold">(obligatoire)</span>}
-                  </p>
-                  <div className="space-y-3">
-                    {currentGroup.option_group_items.map(item => {
-                      const price = item.price_override !== null ? item.price_override : item.product.price
-                      const isSelected = isOptionSelected(item.id)
-                      return (
-                        <button
-                          key={item.id}
-                          onClick={() => selectOption(currentGroup, item)}
-                          className={`w-full p-4 rounded-xl border-3 flex items-center gap-4 transition-all ${isSelected ? 'border-[#E63329] bg-red-50' : 'border-[#F7B52C]/30 hover:border-[#F7B52C]'}`}
-                        >
-                          <div className={`w-7 h-7 rounded-full border-3 flex items-center justify-center ${isSelected ? 'border-[#E63329] bg-[#E63329]' : 'border-[#3D2314]/30'}`}>
-                            {isSelected && <span className="text-white text-sm">✓</span>}
-                          </div>
-                          <div className="w-14 h-14 bg-[#FFF9E6] rounded-xl flex items-center justify-center text-3xl overflow-hidden">
-                            {item.product.image_url ? <img src={item.product.image_url} alt="" className="w-full h-full object-cover" /> : '🍽️'}
-                          </div>
-                          <div className="flex-1 text-left">
-                            <span className="font-bold text-[#3D2314]">{item.product.name}</span>
-                          </div>
-                          <span className={`font-bold text-lg ${price === 0 ? 'text-[#4CAF50]' : 'text-[#E63329]'}`}>
-                            {price === 0 ? 'Inclus' : `+${price.toFixed(2)} €`}
-                          </span>
-                        </button>
-                      )
-                    })}
-                  </div>
+              ) : (
+                <div className="space-y-8">
+                  {sectionsVisibles.map(group => {
+                    const manquant = sectionsManquantes.some(g => g.id === group.id)
+                    return (
+                      <section key={group.id} data-groupe={group.id}>
+                        <h3 className="text-xl font-bold text-[#3D2314] mb-1">{libelleGroupe(group.name)}</h3>
+                        <p className="text-[#3D2314]/60 mb-3">
+                          {group.selection_type === 'single' ? 'Choisissez une option' : 'Choisissez vos options'}
+                          {group.min_selections > 0 && (
+                            <span className={`ml-2 font-semibold ${manquant ? 'text-[#E63329]' : 'text-[#4CAF50]'}`}>
+                              {manquant ? '(obligatoire — à choisir)' : '(obligatoire ✓)'}
+                            </span>
+                          )}
+                        </p>
+                        <div className="space-y-3">
+                          {group.option_group_items.map(item => {
+                            const price = item.price_override !== null ? item.price_override : item.product.price
+                            const isSelected = isOptionSelected(item.id)
+                            return (
+                              <button
+                                key={item.id}
+                                onClick={() => selectOption(group, item)}
+                                className={`w-full p-4 rounded-xl border-3 flex items-center gap-4 transition-all ${isSelected ? 'border-[#E63329] bg-red-50' : 'border-[#F7B52C]/30 hover:border-[#F7B52C]'}`}
+                              >
+                                <div className={`w-7 h-7 rounded-full border-3 flex items-center justify-center ${isSelected ? 'border-[#E63329] bg-[#E63329]' : 'border-[#3D2314]/30'}`}>
+                                  {isSelected && <span className="text-white text-sm">✓</span>}
+                                </div>
+                                <div className="w-14 h-14 bg-[#FFF9E6] rounded-xl flex items-center justify-center text-3xl overflow-hidden">
+                                  {item.product.image_url ? <img src={item.product.image_url} alt="" className="w-full h-full object-cover" /> : '🍽️'}
+                                </div>
+                                <div className="flex-1 text-left">
+                                  <span className="font-bold text-[#3D2314]">{item.product.name}</span>
+                                </div>
+                                <span className={`font-bold text-lg ${price === 0 ? 'text-[#4CAF50]' : 'text-[#E63329]'}`}>
+                                  {price === 0 ? 'Inclus' : `+${price.toFixed(2)} €`}
+                                </span>
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </section>
+                    )
+                  })}
                 </div>
-              ) : null}
+              )}
             </div>
-            
+
             {currentPropositions.length > 0 && (
-              <div className={`p-6 border-t-2 border-[#F7B52C]/30 bg-[#FFF9E6] flex items-center justify-between ${halloween ? 'shrink-0 py-4' : ''}`}>
-                <button onClick={currentPropositionIndex === 0 ? closeProductModal : prevProposition} className="px-6 py-3 rounded-xl border-2 border-[#3D2314]/20 font-semibold">
-                  {currentPropositionIndex === 0 ? 'Annuler' : '← Retour'}
-                </button>
-                <div className="text-center">
-                  <p className="text-sm text-[#3D2314]/50">Prix total</p>
-                  <p className="text-2xl font-black text-[#E63329]">
-                    {(selectedProduct.price + selectedOptions.reduce((sum, o) => sum + o.price, 0)).toFixed(2)} €
+              <div className={`border-t-2 border-[#F7B52C]/30 bg-[#FFF9E6] ${halloween ? 'shrink-0' : ''}`}>
+                {sectionsManquantes.length > 0 && (
+                  <p className="px-6 pt-3 text-center text-sm font-semibold text-[#E63329]">
+                    À choisir : {sectionsManquantes.map(g => libelleGroupe(g.name)).join(', ')}
                   </p>
+                )}
+                <div className={`p-6 flex items-center justify-between ${halloween ? 'py-4' : ''}`}>
+                  <button onClick={closeProductModal} className="px-6 py-3 rounded-xl border-2 border-[#3D2314]/20 font-semibold">
+                    Annuler
+                  </button>
+                  <div className="text-center">
+                    <p className="text-sm text-[#3D2314]/50">Prix total</p>
+                    <p className="text-2xl font-black text-[#E63329]">
+                      {(selectedProduct.price + selectedOptions.reduce((sum, o) => sum + o.price, 0)).toFixed(2)} €
+                    </p>
+                  </div>
+                  <button onClick={addToCart} disabled={sectionsManquantes.length > 0} className="px-6 py-3 rounded-xl bg-[#E63329] text-white font-semibold disabled:opacity-50">
+                    Ajouter au panier
+                  </button>
                 </div>
-                <button onClick={nextProposition} disabled={!canProceed()} className="px-6 py-3 rounded-xl bg-[#E63329] text-white font-semibold disabled:opacity-50">
-                  {currentPropositionIndex === currentPropositions.length - 1 ? 'Ajouter →' : 'Suivant →'}
-                </button>
               </div>
             )}
           </div>
