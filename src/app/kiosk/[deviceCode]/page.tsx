@@ -1150,7 +1150,7 @@ export default function KioskDevicePage() {
   const currentGroup = currentPropositions[currentPropositionIndex]
 
   return (
-    <div className={`flex flex-col ${halloween ? 'h-screen bg-black' : 'min-h-screen bg-[#FFF9E6]'}`}>
+    <div className={`flex flex-col h-screen ${halloween ? 'bg-black' : 'bg-[#FFF9E6]'}`}>
       {halloween ? (
         <>
           <header className="bg-black px-4 py-3 flex items-center justify-between gap-3 border-b-2 whitespace-nowrap" style={{ borderColor: CORAIL }}>
@@ -1269,7 +1269,7 @@ export default function KioskDevicePage() {
         </nav>
 
         {/* Products */}
-        <main className="flex-1 overflow-y-auto p-6">
+        <main className="flex-1 min-h-0 overflow-y-auto p-6">
           {loading ? (
             <div className="flex items-center justify-center h-64">
               <p className="text-[#3D2314]/50">Chargement...</p>
